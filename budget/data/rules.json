@@ -1,0 +1,62 @@
+[
+  {
+    "category": "Housing",
+    "keywords": ["rent", "landlord", "home loan repayment", "mortgage repayment", "home loan", "mortgage", "strata levy", "body corporate", "realestate.com.au"]
+  },
+  {
+    "category": "Utilities",
+    "keywords": ["origin energy", "energy australia", "energyaustralia", "sydney water", "endeavour energy", "aussie broadband", "tpg internet", "actewagl", "red energy", "ausgrid", "agl", "telstra", "optus", "vodafone", "superloop", "belong", "amaysim", "alinta", "tpg"]
+  },
+  {
+    "category": "Groceries",
+    "keywords": ["woolworths", "harris farm", "foodworks", "sainsburys", "sainsbury", "morrisons", "waitrose", "costco", "coles", "aldi", "iga", "spar", "tesco", "asda", "lidl", "ocado"]
+  },
+  {
+    "category": "Eating Out",
+    "keywords": ["uber eats", "ubereats", "hungry jacks", "hungry jack", "coffee club", "boost juice", "door dash", "doordash", "menulog", "deliveroo", "mcdonalds", "mcdonald", "starbucks", "restaurant", "grill'd", "grilld", "nando's", "nandos", "guzman", "bakery", "coffee", "pizza", "sushi", "cafe", "kfc"]
+  },
+  {
+    "category": "Transport",
+    "keywords": ["shell coles express", "woolworths petrol", "coles express", "transport for nsw", "bp connect", "7-eleven", "7 eleven", "eastlink", "citylink", "trainline", "gocard", "go card", "parking", "ampol", "caltex", "linkt", "opal", "myki", "shell", "uber", "didi", "tfnsw", "tfl", "bp"]
+  },
+  {
+    "category": "Health",
+    "keywords": ["chemist warehouse", "terry white", "anytime fitness", "fitness first", "pharmacy", "priceline", "puregym", "pure gym", "chemist", "medicare", "gym", "f45"]
+  },
+  {
+    "category": "Insurance",
+    "keywords": ["budget direct", "suncorp", "allianz", "nrma", "racq", "racv", "aami", "youi", "hcf", "bupa", "medibank", "qbe", "aon", "nib"]
+  },
+  {
+    "category": "Entertainment",
+    "keywords": ["event cinemas", "palace cinemas", "youtube premium", "apple music", "playstation", "netflix", "spotify", "disney", "foxtel", "icloud", "hoyts", "binge", "steam", "xbox", "kayo", "stan"]
+  },
+  {
+    "category": "Shopping",
+    "keywords": ["harvey norman", "the good guys", "officeworks", "david jones", "jb hi-fi", "jb hi fi", "jb hifi", "jbhifi", "cotton on", "bunnings", "tk maxx", "amazon", "target", "kmart", "myer", "ikea", "ebay", "asos", "big w"]
+  },
+  {
+    "category": "Travel",
+    "keywords": ["virgin australia", "flight centre", "booking.com", "qantas", "jetstar", "airbnb", "webjet", "hotel"]
+  },
+  {
+    "category": "Cash / ATM",
+    "keywords": ["cash withdrawal", "cashpoint", "cash out", "withdrawal", "atm"]
+  },
+  {
+    "category": "Savings",
+    "keywords": ["high interest saver", "savings withdrawal", "netbank saver", "spaceship", "commsec", "vanguard", "savings", "saver", "raiz"]
+  },
+  {
+    "category": "Transfers",
+    "keywords": ["internal transfer", "transfer from", "transfer to", "linked account", "pay id", "payid", "osko"]
+  },
+  {
+    "category": "Finance",
+    "keywords": ["monthly account fee", "latitude financial", "commonwealth bank", "interest charge", "loan repayment", "afterpay", "account fee", "monthly fee", "ing direct", "overdrawn", "macquarie", "commbank", "westpac", "bank fee", "paypal", "zip co"]
+  },
+  {
+    "category": "Income",
+    "keywords": ["interest paid", "ato refund", "centrelink", "cashback", "freelance", "dividend", "payroll", "salary", "wages", "refund"]
+  }
+]
