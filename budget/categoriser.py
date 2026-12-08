@@ -1,74 +1,114 @@
-"""Keyword-based transaction categoriser with user-override support."""
+"""Keyword categorisation. Longer keywords win, and your own rules win first."""
 
 import json
+import os
 import re
+from functools import lru_cache
 from pathlib import Path
-from typing import Optional
 
 from .parser import Transaction
 
-# Default rules: (category, [keyword patterns])
-DEFAULT_RULES: list[tuple[str, list[str]]] = [
-    ("Groceries",       ["tesco", "sainsbury", "asda", "waitrose", "lidl", "aldi", "morrisons", "co-op", "coop", "marks & spencer food", "m&s food", "ocado", "whole foods"]),
-    ("Eating Out",      ["mcdonalds", "mcdonald", "kfc", "burger king", "subway", "nando", "nandos", "pizza", "deliveroo", "uber eat", "just eat", "costa", "starbucks", "caffe nero", "pret", "greggs", "wagamama", "restaurant", "cafe", "bistro", "diner"]),
-    ("Transport",       ["tfl", "transport for london", "national rail", "trainline", "avanti", "gwr", "crosscountry", "uber", "lyft", "bolt", "addison lee", "parking", "petrol", "bp ", "shell ", "esso", "texaco", "fuel"]),
-    ("Shopping",        ["amazon", "ebay", "asos", "next ", "h&m", "primark", "zara", "marks & spencer", "m&s", "john lewis", "argos", "currys", "ikea", "tk maxx", "tkmaxx"]),
-    ("Entertainment",  ["netflix", "spotify", "apple", "disney", "amazon prime", "sky ", "now tv", "nowtv", "cinema", "odeon", "vue ", "cineworld", "ticketmaster", "eventbrite", "steam", "playstation", "xbox"]),
-    ("Health",          ["pharmacy", "chemist", "boots ", "lloyds pharmacy", "superdrug", "nhs", "dentist", "optician", "gym", "pure gym", "puregym", "david lloyd", "virgin active", "leisure centre"]),
-    ("Utilities",       ["british gas", "edf", "eon ", "e.on", "octopus energy", "bulb", "severn trent", "thames water", "anglian water", "virgin media", "bt ", "sky broadband", "talk talk", "talktalk", "vodafone", "o2 ", "three ", "ee "]),
-    ("Finance",         ["barclays", "hsbc", "lloyds", "natwest", "santander", "monzo", "starling", "revolut", "paypal", "wise", "transfer", "interest", "fee", "charge", "loan", "mortgage", "insurance", "premium", "direct debit"]),
-    ("Travel",          ["airbnb", "booking.com", "expedia", "ryanair", "easyjet", "british airways", "ba.com", "hotel", "hostel", "holiday", "flight", "airport"]),
-    ("Income",          ["salary", "wages", "payroll", "bacs credit", "bank credit", "dividend", "refund", "cashback", "interest credit"]),
-    ("Cash / ATM",      ["cash", "atm", "cashpoint", "withdrawal"]),
-    ("Savings",         ["savings", "isa ", "investment", "pension", "vanguard", "hargreaves"]),
-]
-
-_CUSTOM_RULES_FILE = Path.home() / ".budget_app" / "categories.json"
+_RULES_PATH = Path(__file__).resolve().parent / "data" / "rules.json"
+_NON_SPEND = {"Income", "Savings", "Transfers"}
 
 
-def _load_custom_rules() -> list[tuple[str, list[str]]]:
-    if not _CUSTOM_RULES_FILE.exists():
+def config_dir() -> Path:
+    override = os.environ.get("BUDGET_APP_HOME")
+    if override:
+        return Path(override)
+    return Path.home() / ".budget_app"
+
+
+def _rules_file() -> Path:
+    return config_dir() / "categories.json"
+
+
+def _budget_file() -> Path:
+    return config_dir() / "budget.json"
+
+
+@lru_cache(maxsize=1)
+def default_rules() -> list[dict]:
+    return json.loads(_RULES_PATH.read_text(encoding="utf-8"))
+
+
+def _normalise(text: str) -> str:
+    text = text.lower().replace("&", " and ")
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _keyword_in(description: str, keyword: str) -> bool:
+    keyword_norm = _normalise(keyword)
+    if not keyword_norm:
+        return False
+    pattern = rf"(?<![a-z0-9]){re.escape(keyword_norm)}(?![a-z0-9])"
+    return re.search(pattern, _normalise(description)) is not None
+
+
+def _best_category(description: str, rules: list[dict], is_credit: bool) -> str | None:
+    best: tuple[tuple[int, int], str] | None = None
+    for index, rule in enumerate(rules):
+        category = rule["category"]
+        if category == "Income" and not is_credit:
+            continue
+        for keyword in rule.get("keywords", []):
+            if _keyword_in(description, keyword):
+                score = (len(_normalise(keyword)), -index)
+                if best is None or score > best[0]:
+                    best = (score, category)
+    return None if best is None else best[1]
+
+
+def load_custom_rules() -> list[dict]:
+    path = _rules_file()
+    if not path.exists():
         return []
     try:
-        data = json.loads(_CUSTOM_RULES_FILE.read_text())
-        return [(item["category"], item["keywords"]) for item in data]
-    except Exception:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
         return []
+    rules = []
+    for item in data:
+        category = str(item.get("category", "")).strip()
+        keywords = [str(keyword) for keyword in item.get("keywords", []) if str(keyword).strip()]
+        if category and keywords:
+            rules.append({"category": category, "keywords": keywords})
+    return rules
 
 
 def save_custom_rule(category: str, keywords: list[str]) -> None:
-    _CUSTOM_RULES_FILE.parent.mkdir(parents=True, exist_ok=True)
-    existing = _load_custom_rules()
-    for i, (cat, kws) in enumerate(existing):
-        if cat.lower() == category.lower():
-            existing[i] = (category, list(set(kws + keywords)))
+    path = _rules_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    existing = load_custom_rules()
+    cleaned = [keyword.strip() for keyword in keywords if keyword.strip()]
+    for index, rule in enumerate(existing):
+        if rule["category"].lower() == category.lower():
+            merged = list(dict.fromkeys([*rule["keywords"], *cleaned]))
+            existing[index] = {"category": category, "keywords": merged}
             break
     else:
-        existing.append((category, keywords))
-    data = [{"category": cat, "keywords": kws} for cat, kws in existing]
-    _CUSTOM_RULES_FILE.write_text(json.dumps(data, indent=2))
+        existing.append({"category": category, "keywords": cleaned})
+    path.write_text(json.dumps(existing, indent=2), encoding="utf-8")
 
 
-def categorise(transaction: Transaction) -> str:
-    desc = transaction.description.lower()
-    # Custom rules take priority
-    for category, keywords in _load_custom_rules():
-        if any(kw.lower() in desc for kw in keywords):
-            return category
-    # Income heuristic: positive amounts that match income keywords
-    for category, keywords in DEFAULT_RULES:
-        if category == "Income" and transaction.is_credit:
-            if any(kw.lower() in desc for kw in keywords):
-                return category
-    for category, keywords in DEFAULT_RULES:
-        if any(kw.lower() in desc for kw in keywords):
-            return category
-    # Fallback: credits → Income, debits → Uncategorised
+def categorise(transaction: Transaction, custom: list[dict] | None = None) -> str:
+    custom_rules = load_custom_rules() if custom is None else custom
+    match = _best_category(transaction.description, custom_rules, transaction.is_credit)
+    if match:
+        return match
+    match = _best_category(transaction.description, default_rules(), transaction.is_credit)
+    if match:
+        return match
     return "Income" if transaction.is_credit else "Uncategorised"
 
 
-def categorise_all(transactions: list[Transaction]) -> list[Transaction]:
-    for t in transactions:
-        if t.category is None:
-            t.category = categorise(t)
+def categorise_all(transactions: list[Transaction], custom: list[dict] | None = None) -> list[Transaction]:
+    custom_rules = load_custom_rules() if custom is None else custom
+    for transaction in transactions:
+        if transaction.category is None:
+            transaction.category = categorise(transaction, custom=custom_rules)
     return transactions
+
+
+def is_spend_category(category: str | None) -> bool:
+    return (category or "Uncategorised") not in _NON_SPEND

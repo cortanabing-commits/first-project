@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Budget — Australian statement analysis</title>
+  <meta name="description" content="Import an Australian bank CSV, categorise the transactions, and compare spending with a monthly budget. The file stays in your browser.">
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,560;9..144,640&family=Outfit:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to the analysis</a>
+  <header class="topbar">
+    <div class="brand">
+      <svg class="mark" viewBox="0 0 32 32" aria-hidden="true">
+        <rect width="32" height="32" rx="8" fill="currentColor"/>
+        <rect x="7" y="18" width="4" height="7" rx="1" fill="#f4efe6"/>
+        <rect x="14" y="12" width="4" height="13" rx="1" fill="#f4efe6"/>
+        <rect x="21" y="8" width="4" height="17" rx="1" fill="#e7c56a"/>
+      </svg>
+      <div>
+        <p class="kicker">AUD · Sydney</p>
+        <h1>Budget</h1>
+      </div>
+    </div>
+    <div class="actions">
+      <label class="button primary">
+        Import CSV
+        <input id="file" type="file" accept=".csv,text/csv,text/plain" multiple>
+      </label>
+      <button type="button" id="sample-sydney" class="button">Sydney sample</button>
+      <button type="button" id="sample-westpac" class="button">Westpac sample</button>
+      <button type="button" id="clear" class="button quiet">Clear</button>
+    </div>
+  </header>
+  <p id="banner" class="banner"></p>
+  <p id="error" class="error" role="alert" hidden></p>
+  <main id="content">
+    <p class="loading">Reading the statement…</p>
+  </main>
+  <footer>
+    <p>Your CSV is analysed in this browser and is not uploaded. The command line does the same job: <code>python budget.py summary statement.csv</code></p>
+  </footer>
+  <noscript>
+    <p class="error">This page runs the analysis in your browser and needs JavaScript.</p>
+  </noscript>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

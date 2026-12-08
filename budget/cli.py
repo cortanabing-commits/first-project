@@ -1,204 +1,249 @@
-"""CLI entry point for the personal budget app."""
+"""CLI for the personal budget analyser."""
 
+from decimal import InvalidOperation
 from pathlib import Path
-from typing import Optional
 
 import typer
+from rich import box
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
-from rich import box
-from rich.text import Text
 
-from .parser import parse_csv
-from .categoriser import categorise_all, save_custom_rule
-from .analysis import (
-    spending_by_category,
-    income_total,
-    expenditure_total,
-    net_position,
-    monthly_summary,
-    monthly_category_breakdown,
-    top_merchants,
-    largest_transactions,
-    date_range,
-    savings_rate,
-    generate_insights,
+from .analysis import monthly_category_breakdown
+from .categoriser import save_custom_rule
+from .money import format_cents, format_rate
+from .parser import detect_currency, parse_statement
+from .report import analyse_parsed, load_budget_cents, save_budget_amount
+
+app = typer.Typer(
+    help="Personal budget analyser for Australian bank statements. Amounts default to AUD.",
+    no_args_is_help=True,
 )
+console = Console(width=120, force_terminal=False, color_system=None)
 
-app = typer.Typer(help="Personal budget analyser — ingest bank statements and understand your spending.", no_args_is_help=True)
-console = Console()
-
-CURRENCY = "£"
+_STATUS = {"over": "Over", "under": "Under", "on track": "On track", "unbudgeted": "Unbudgeted"}
 
 
-def _fmt(amount: float) -> str:
-    return f"{CURRENCY}{amount:,.2f}"
+def _money(cents: int, symbol: str) -> str:
+    return format_cents(cents, symbol)
 
 
-def _load(files: list[Path]) -> list:
-    all_txns = []
-    for f in files:
+def _load(files: list[Path]):
+    transactions = []
+    skipped_dates = 0
+    skipped_amounts = 0
+    texts: list[str] = []
+    for file_path in files:
         try:
-            txns = parse_csv(f)
-            categorise_all(txns)
-            all_txns.extend(txns)
-            console.print(f"[green]✓[/green] Loaded [bold]{len(txns)}[/bold] transactions from [cyan]{f.name}[/cyan]")
-        except Exception as e:
-            console.print(f"[red]✗[/red] Failed to load {f}: {e}")
-    all_txns.sort(key=lambda t: t.date)
-    return all_txns
+            text = file_path.read_text(encoding="utf-8-sig")
+            parsed = parse_statement(file_path)
+        except (OSError, ValueError, UnicodeError) as exc:
+            console.print(f"Failed to load {file_path.name}: {exc}")
+            continue
+        texts.append(text)
+        transactions.extend(parsed.transactions)
+        skipped_dates += parsed.skipped_dates
+        skipped_amounts += parsed.skipped_amounts
+        console.print(f"Loaded {len(parsed.transactions)} transactions from {file_path.name}")
+    transactions.sort(key=lambda transaction: transaction.date)
+    currency, symbol = detect_currency("\n".join(texts))
+    return transactions, skipped_dates, skipped_amounts, currency, symbol, "\n".join(texts)
+
+
+def _report(files: list[Path], month: str | None):
+    transactions, skipped_dates, skipped_amounts, currency, symbol, text = _load(files)
+    if not transactions:
+        console.print("No transactions loaded.")
+        raise typer.Exit(1)
+    from .parser import ParseResult
+
+    parsed = ParseResult(transactions, skipped_dates, skipped_amounts)
+    report = analyse_parsed(parsed, text, month=month, budget=load_budget_cents())
+    for warning in report["warnings"]:
+        console.print(warning)
+    if month and not report["transactions"]:
+        console.print(f"No transactions found for {month}.")
+        raise typer.Exit(1)
+    return report
+
+
+def _budget_table(report: dict) -> Table:
+    symbol = report["symbol"]
+    table = Table(title="Spending against budget", box=box.ROUNDED)
+    table.add_column("Category")
+    table.add_column("Spent", justify="right")
+    table.add_column("Allowance", justify="right")
+    table.add_column("Left", justify="right")
+    table.add_column("Status")
+    for row in report["budget"]:
+        table.add_row(
+            escape(row["category"]),
+            _money(row["actual_cents"], symbol),
+            _money(row["allowance_cents"], symbol),
+            _money(row["remaining_cents"], symbol),
+            _STATUS[row["status"]],
+        )
+    return table
+
+
+def _print_totals(report: dict) -> None:
+    totals = report["totals"]
+    symbol = report["symbol"]
+    table = Table(box=box.ROUNDED, show_header=False, padding=(0, 2))
+    table.add_column(style="bold")
+    table.add_column(justify="right")
+    table.add_row("Total income", _money(totals["income_cents"], symbol))
+    table.add_row("Total spending", _money(totals["expenditure_cents"], symbol))
+    table.add_row("Set aside", _money(totals["set_aside_cents"], symbol))
+    table.add_row("Unspent", _money(totals["surplus_cents"], symbol))
+    table.add_row("Cashflow", _money(totals["cashflow_cents"], symbol))
+    rate = totals["savings_rate_tenths"]
+    table.add_row("Savings rate", "n/a" if rate is None else f"{format_rate(rate)}%")
+    console.print(table)
+
+
+def _print_insights(report: dict) -> None:
+    if not report["insights"]:
+        return
+    console.print(Panel(
+        "\n".join(f"• {escape(item['text'])}" for item in report["insights"]),
+        title="Insights",
+    ))
 
 
 @app.command()
 def summary(
     files: list[Path] = typer.Argument(..., help="CSV bank statement file(s)"),
-    month: Optional[str] = typer.Option(None, "--month", "-m", help="Filter to a specific month (YYYY-MM)"),
+    month: str | None = typer.Option(None, "--month", "-m", help="Limit to one month, YYYY-MM"),
 ):
-    """Show an overall financial summary for the statement(s)."""
-    txns = _load(files)
-    if not txns:
-        console.print("[red]No transactions loaded.[/red]")
-        raise typer.Exit(1)
-
-    if month:
-        txns = [t for t in txns if t.date.strftime("%Y-%m") == month]
-        if not txns:
-            console.print(f"[yellow]No transactions found for {month}.[/yellow]")
-            raise typer.Exit()
-
-    start, end = date_range(txns)
-    inc = income_total(txns)
-    exp = expenditure_total(txns)
-    net = net_position(txns)
-    rate = savings_rate(txns)
-
+    """Show income, spending, and how that compares with your budget."""
+    report = _report(files, month)
     console.print()
-    period = f"{start.strftime('%d %b %Y')} – {end.strftime('%d %b %Y')}" if start and end else "Unknown"
-    console.print(Panel(f"[bold]Period:[/bold] {period}   [bold]Transactions:[/bold] {len(txns)}", title="Budget Summary", style="blue"))
+    console.print(Panel(
+        f"Period: {report['period']['label']}    Transactions: {report['totals']['transaction_count']}",
+        title=f"Budget summary · {report['currency']}",
+    ))
+    _print_totals(report)
+    console.print(_budget_table(report))
+    _print_insights(report)
+    console.print()
 
-    table = Table(box=box.ROUNDED, show_header=False, padding=(0, 2))
-    table.add_column(style="bold")
-    table.add_column(justify="right")
-    table.add_row("Total Income", f"[green]{_fmt(inc)}[/green]")
-    table.add_row("Total Expenditure", f"[red]{_fmt(exp)}[/red]")
-    net_colour = "green" if net >= 0 else "red"
-    table.add_row("Net Position", f"[{net_colour}]{_fmt(net)}[/{net_colour}]")
-    if rate is not None:
-        table.add_row("Savings Rate", f"[{'green' if rate >= 0 else 'red'}]{rate:.1f}%[/{'green' if rate >= 0 else 'red'}]")
-    console.print(table)
 
-    # Insights
-    insights = generate_insights(txns)
-    if insights:
-        console.print()
-        console.print(Panel("\n".join(f"  • {i}" for i in insights), title="Insights", style="yellow"))
-
+@app.command()
+def check(
+    files: list[Path] = typer.Argument(..., help="CSV bank statement file(s)"),
+    month: str | None = typer.Option(None, "--month", "-m", help="Limit to one month, YYYY-MM"),
+):
+    """Compare spending in each category with its monthly budget."""
+    report = _report(files, month)
+    months = report["budget"][0]["months"] if report["budget"] else 0
+    console.print()
+    console.print(Panel(
+        f"{report['period']['label']} · allowance covers {months} month{'s' if months != 1 else ''}",
+        title=f"Budget check · {report['currency']}",
+    ))
+    console.print(_budget_table(report))
+    _print_insights(report)
     console.print()
 
 
 @app.command()
 def categories(
     files: list[Path] = typer.Argument(..., help="CSV bank statement file(s)"),
-    month: Optional[str] = typer.Option(None, "--month", "-m", help="Filter to a specific month (YYYY-MM)"),
-    top: int = typer.Option(0, "--top", "-n", help="Show only top N categories"),
+    month: str | None = typer.Option(None, "--month", "-m", help="Limit to one month, YYYY-MM"),
 ):
     """Break down spending by category."""
-    txns = _load(files)
-    if not txns:
-        raise typer.Exit(1)
-
-    if month:
-        txns = [t for t in txns if t.date.strftime("%Y-%m") == month]
-
-    by_cat = spending_by_category(txns)
-    total_exp = sum(by_cat.values())
-
-    if top:
-        items = list(by_cat.items())[:top]
-    else:
-        items = list(by_cat.items())
-
-    table = Table(title="Spending by Category", box=box.ROUNDED)
-    table.add_column("Category", style="bold")
+    report = _report(files, month)
+    symbol = report["symbol"]
+    table = Table(title="Spending by category", box=box.ROUNDED)
+    table.add_column("Category")
     table.add_column("Amount", justify="right")
-    table.add_column("% of Spend", justify="right")
-    table.add_column("Bar")
-
-    for cat, amt in items:
-        pct = (amt / total_exp * 100) if total_exp else 0
-        bar_len = int(pct / 2)
-        bar = "█" * bar_len
-        table.add_row(cat, f"[red]{_fmt(amt)}[/red]", f"{pct:.1f}%", f"[cyan]{bar}[/cyan]")
-
+    table.add_column("% of spend", justify="right")
+    for row in report["categories"]:
+        percent = "n/a" if row["percent_tenths"] is None else f"{row['percent_tenths'] / 10:.1f}%"
+        table.add_row(escape(row["category"]), _money(row["amount_cents"], symbol), percent)
     console.print()
     console.print(table)
-    console.print(f"\n  [bold]Total Expenditure:[/bold] [red]{_fmt(total_exp)}[/red]")
     console.print()
 
 
 @app.command()
 def monthly(
     files: list[Path] = typer.Argument(..., help="CSV bank statement file(s)"),
-    breakdown: bool = typer.Option(False, "--breakdown", "-b", help="Show per-category breakdown per month"),
+    breakdown: bool = typer.Option(False, "--breakdown", "-b", help="Show categories inside each month"),
 ):
-    """Show month-by-month income and expenditure."""
-    txns = _load(files)
-    if not txns:
-        raise typer.Exit(1)
-
-    months = monthly_summary(txns)
-
-    table = Table(title="Monthly Summary", box=box.ROUNDED)
-    table.add_column("Month", style="bold")
+    """Show month-by-month income and spending."""
+    report = _report(files, None)
+    symbol = report["symbol"]
+    table = Table(title="Monthly summary", box=box.ROUNDED)
+    table.add_column("Month")
     table.add_column("Income", justify="right")
-    table.add_column("Expenditure", justify="right")
-    table.add_column("Net", justify="right")
-
-    for m, data in months.items():
-        net = data["net"]
-        net_str = f"[{'green' if net >= 0 else 'red'}]{_fmt(net)}[/{'green' if net >= 0 else 'red'}]"
-        table.add_row(m, f"[green]{_fmt(data['income'])}[/green]", f"[red]{_fmt(data['expenditure'])}[/red]", net_str)
-
+    table.add_column("Spending", justify="right")
+    table.add_column("Set aside", justify="right")
+    table.add_column("Unspent", justify="right")
+    for row in report["monthly"]:
+        table.add_row(
+            row["label"],
+            _money(row["income_cents"], symbol),
+            _money(row["expenditure_cents"], symbol),
+            _money(row["set_aside_cents"], symbol),
+            _money(row["surplus_cents"], symbol),
+        )
     console.print()
     console.print(table)
-
     if breakdown:
-        mbd = monthly_category_breakdown(txns)
-        for m, cats in mbd.items():
-            cat_table = Table(title=f"{m} — Category Breakdown", box=box.SIMPLE)
+        from .parser import Transaction
+        from datetime import datetime
+
+        transactions = [
+            Transaction(
+                date=datetime.fromisoformat(row["date"]),
+                description=row["description"],
+                amount_cents=row["amount_cents"],
+                balance_cents=row["balance_cents"],
+                category=row["category"],
+            )
+            for row in report["transactions"]
+        ]
+        for month, cats in monthly_category_breakdown(transactions).items():
+            cat_table = Table(title=f"{month_label_from(month)} categories", box=box.SIMPLE)
             cat_table.add_column("Category")
             cat_table.add_column("Amount", justify="right")
-            for cat, amt in sorted(cats.items(), key=lambda x: x[1], reverse=True):
-                cat_table.add_row(cat, f"[red]{_fmt(amt)}[/red]")
+            for name, amount in cats.items():
+                if amount <= 0:
+                    continue
+                cat_table.add_row(escape(name), _money(amount, symbol))
             console.print(cat_table)
-
     console.print()
+
+
+def month_label_from(key: str) -> str:
+    from .money import month_label
+    return month_label(key)
 
 
 @app.command()
 def merchants(
     files: list[Path] = typer.Argument(..., help="CSV bank statement file(s)"),
-    top: int = typer.Option(10, "--top", "-n", help="Number of top merchants to show"),
+    top: int = typer.Option(10, "--top", "-n", help="How many merchants to show"),
 ):
     """List the merchants you spend the most at."""
-    txns = _load(files)
-    if not txns:
-        raise typer.Exit(1)
-
-    ranked = top_merchants(txns, n=top)
-
-    table = Table(title=f"Top {top} Merchants by Spend", box=box.ROUNDED)
-    table.add_column("#", justify="right", style="dim")
+    report = _report(files, None)
+    symbol = report["symbol"]
+    table = Table(title=f"Top {top} merchants", box=box.ROUNDED)
+    table.add_column("#", justify="right")
     table.add_column("Merchant")
-    table.add_column("Total Spent", justify="right")
+    table.add_column("Total", justify="right")
     table.add_column("Transactions", justify="right")
-    table.add_column("Avg per Visit", justify="right")
-
-    for i, (desc, total, count) in enumerate(ranked, 1):
-        avg = total / count
-        table.add_row(str(i), desc, f"[red]{_fmt(total)}[/red]", str(count), _fmt(avg))
-
+    for index, row in enumerate(report["merchants"][:top], start=1):
+        average = row["total_cents"] // row["count"] if row["count"] else 0
+        table.add_row(
+            str(index),
+            escape(row["description"]),
+            _money(row["total_cents"], symbol),
+            f"{row['count']} · avg {_money(average, symbol)}",
+        )
     console.print()
     console.print(table)
     console.print()
@@ -207,24 +252,23 @@ def merchants(
 @app.command()
 def largest(
     files: list[Path] = typer.Argument(..., help="CSV bank statement file(s)"),
-    top: int = typer.Option(10, "--top", "-n", help="Number of transactions to show"),
+    top: int = typer.Option(10, "--top", "-n", help="How many transactions to show"),
 ):
-    """Show the largest individual transactions."""
-    txns = _load(files)
-    if not txns:
-        raise typer.Exit(1)
-
-    big = largest_transactions(txns, n=top)
-
-    table = Table(title=f"Top {top} Largest Transactions", box=box.ROUNDED)
+    """Show the largest individual purchases."""
+    report = _report(files, None)
+    symbol = report["symbol"]
+    table = Table(title=f"Top {top} purchases", box=box.ROUNDED)
     table.add_column("Date")
     table.add_column("Description")
     table.add_column("Category")
     table.add_column("Amount", justify="right")
-
-    for t in big:
-        table.add_row(t.date.strftime("%d %b %Y"), t.description, t.category or "—", f"[red]{_fmt(abs(t.amount))}[/red]")
-
+    for row in report["largest"][:top]:
+        table.add_row(
+            row["date"],
+            escape(row["description"]),
+            escape(row["category"]),
+            _money(row["amount_cents"], symbol),
+        )
     console.print()
     console.print(table)
     console.print()
@@ -233,64 +277,78 @@ def largest(
 @app.command()
 def transactions(
     files: list[Path] = typer.Argument(..., help="CSV bank statement file(s)"),
-    month: Optional[str] = typer.Option(None, "--month", "-m", help="Filter to a specific month (YYYY-MM)"),
-    category: Optional[str] = typer.Option(None, "--category", "-c", help="Filter by category name"),
-    search: Optional[str] = typer.Option(None, "--search", "-s", help="Search description"),
-    debits_only: bool = typer.Option(False, "--debits", help="Show debits only"),
-    credits_only: bool = typer.Option(False, "--credits", help="Show credits only"),
+    month: str | None = typer.Option(None, "--month", "-m", help="Limit to one month, YYYY-MM"),
+    category: str | None = typer.Option(None, "--category", "-c", help="Category name"),
+    search: str | None = typer.Option(None, "--search", "-s", help="Text in the description"),
+    debits_only: bool = typer.Option(False, "--debits", help="Spending rows only"),
+    credits_only: bool = typer.Option(False, "--credits", help="Money-in rows only"),
 ):
-    """List individual transactions with optional filters."""
-    txns = _load(files)
-    if not txns:
-        raise typer.Exit(1)
-
-    if month:
-        txns = [t for t in txns if t.date.strftime("%Y-%m") == month]
+    """List transactions, with optional filters."""
+    report = _report(files, month)
+    rows = report["transactions"]
     if category:
-        txns = [t for t in txns if (t.category or "").lower() == category.lower()]
+        rows = [row for row in rows if row["category"].lower() == category.lower()]
     if search:
-        txns = [t for t in txns if search.lower() in t.description.lower()]
+        needle = search.lower()
+        rows = [row for row in rows if needle in row["description"].lower()]
     if debits_only:
-        txns = [t for t in txns if t.is_debit]
+        rows = [row for row in rows if row["amount_cents"] < 0]
     if credits_only:
-        txns = [t for t in txns if t.is_credit]
-
-    table = Table(title=f"Transactions ({len(txns)})", box=box.ROUNDED)
+        rows = [row for row in rows if row["amount_cents"] > 0]
+    symbol = report["symbol"]
+    show_balance = any(row["balance_cents"] is not None for row in rows)
+    table = Table(title=f"Transactions ({len(rows)})", box=box.ROUNDED)
     table.add_column("Date")
     table.add_column("Description")
     table.add_column("Category")
     table.add_column("Amount", justify="right")
-    if any(t.balance is not None for t in txns):
+    if show_balance:
         table.add_column("Balance", justify="right")
-
-    show_balance = any(t.balance is not None for t in txns)
-    for t in txns:
-        colour = "red" if t.is_debit else "green"
-        amt_str = f"[{colour}]{_fmt(t.amount)}[/{colour}]"
-        row = [t.date.strftime("%d %b %Y"), t.description, t.category or "—", amt_str]
+    for row in rows:
+        values = [
+            row["date"],
+            escape(row["description"]),
+            escape(row["category"]),
+            _money(row["amount_cents"], symbol),
+        ]
         if show_balance:
-            row.append(_fmt(t.balance) if t.balance is not None else "—")
-        table.add_row(*row)
-
+            values.append("—" if row["balance_cents"] is None else _money(row["balance_cents"], symbol))
+        table.add_row(*values)
     console.print()
     console.print(table)
     console.print()
 
 
-@app.command(name="add-rule")
+@app.command("add-rule")
 def add_rule(
-    category: str = typer.Argument(..., help="Category name (e.g. 'Groceries')"),
-    keywords: list[str] = typer.Argument(..., help="Keywords to match in transaction description"),
+    category: str = typer.Argument(..., help="Category name, for example Pets"),
+    keywords: list[str] = typer.Argument(..., help="Words to look for in the description"),
 ):
-    """Add a custom categorisation rule.
+    """Remember a categorisation rule on this computer.
 
-    Example: budget add-rule 'Gym' puregym gymshark
+    Example: budget add-rule Pets petbarn
     """
     save_custom_rule(category, keywords)
-    console.print(f"[green]✓[/green] Saved rule: [bold]{category}[/bold] ← {', '.join(keywords)}")
+    console.print(f"Saved rule: {category} matches {', '.join(keywords)}")
 
 
-def main():
+@app.command("set-budget")
+def set_budget(
+    category: str = typer.Argument(..., help="Category name, for example Groceries"),
+    amount: str = typer.Argument(..., help="Monthly amount in dollars, for example 220"),
+):
+    """Set the monthly budget for a category on this computer."""
+    try:
+        save_budget_amount(category, amount)
+    except (InvalidOperation, ValueError) as exc:
+        console.print(f"Could not save that budget: {exc}")
+        raise typer.Exit(1) from exc
+    saved = load_budget_cents()
+    match = next(cents for name, cents in saved.items() if name.lower() == category.lower())
+    console.print(f"Saved {category} monthly budget: {_money(match, '$')}")
+
+
+def main() -> None:
     app()
 
 

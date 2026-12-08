@@ -1,0 +1,15 @@
+{
+  "Housing": 2200,
+  "Groceries": 220,
+  "Eating Out": 90,
+  "Transport": 110,
+  "Shopping": 120,
+  "Entertainment": 40,
+  "Health": 50,
+  "Utilities": 230,
+  "Insurance": 100,
+  "Travel": 80,
+  "Cash / ATM": 80,
+  "Finance": 10,
+  "Uncategorised": 30
+}

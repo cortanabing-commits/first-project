@@ -1,116 +1,121 @@
-"""Expenditure analysis: summaries, trends, and insights."""
+"""Totals for a categorised statement.
+
+Spending is what left the account on ordinary purchases. Refunds reduce the
+category they belong to. Transfers and savings are set aside, not spent.
+"""
 
 from collections import defaultdict
 from datetime import datetime
-from typing import Optional
 
+from .categoriser import is_spend_category
+from .money import rate_tenths
 from .parser import Transaction
 
-
-def spending_by_category(transactions: list[Transaction]) -> dict[str, float]:
-    totals: dict[str, float] = defaultdict(float)
-    for t in transactions:
-        if t.is_debit:
-            totals[t.category or "Uncategorised"] += abs(t.amount)
-    return dict(sorted(totals.items(), key=lambda x: x[1], reverse=True))
+_SET_ASIDE = {"Savings", "Transfers"}
 
 
-def income_total(transactions: list[Transaction]) -> float:
-    return sum(t.amount for t in transactions if t.is_credit)
+def spending_by_category(transactions: list[Transaction]) -> dict[str, int]:
+    totals: dict[str, int] = defaultdict(int)
+    for transaction in transactions:
+        category = transaction.category or "Uncategorised"
+        if not is_spend_category(category):
+            continue
+        totals[category] -= transaction.amount_cents
+    ranked = sorted(totals.items(), key=lambda item: (-item[1], item[0]))
+    return dict(ranked)
 
 
-def expenditure_total(transactions: list[Transaction]) -> float:
-    return sum(abs(t.amount) for t in transactions if t.is_debit)
+def income_total(transactions: list[Transaction]) -> int:
+    return sum(
+        transaction.amount_cents
+        for transaction in transactions
+        if transaction.amount_cents > 0 and (transaction.category or "") == "Income"
+    )
 
 
-def net_position(transactions: list[Transaction]) -> float:
-    return sum(t.amount for t in transactions)
+def expenditure_total(transactions: list[Transaction]) -> int:
+    return sum(spending_by_category(transactions).values())
 
 
-def monthly_summary(transactions: list[Transaction]) -> dict[str, dict]:
-    """Return per-month income, expenditure, and net."""
-    months: dict[str, dict] = defaultdict(lambda: {"income": 0.0, "expenditure": 0.0, "net": 0.0})
-    for t in transactions:
-        key = t.date.strftime("%Y-%m")
-        if t.is_credit:
-            months[key]["income"] += t.amount
-        else:
-            months[key]["expenditure"] += abs(t.amount)
-        months[key]["net"] += t.amount
+def set_aside_total(transactions: list[Transaction]) -> int:
+    total = 0
+    for transaction in transactions:
+        if (transaction.category or "") in _SET_ASIDE:
+            total -= transaction.amount_cents
+    return total
+
+
+def net_position(transactions: list[Transaction]) -> int:
+    return sum(transaction.amount_cents for transaction in transactions)
+
+
+def savings_rate(transactions: list[Transaction]) -> float | None:
+    income = income_total(transactions)
+    tenths = rate_tenths(income - expenditure_total(transactions), income)
+    if tenths is None:
+        return None
+    return tenths / 10
+
+
+def monthly_summary(transactions: list[Transaction]) -> dict[str, dict[str, int]]:
+    months: dict[str, dict[str, int]] = {}
+    for transaction in transactions:
+        key = transaction.date.strftime("%Y-%m")
+        bucket = months.setdefault(key, {
+            "income_cents": 0,
+            "expenditure_cents": 0,
+            "set_aside_cents": 0,
+        })
+        category = transaction.category or "Uncategorised"
+        if category == "Income" and transaction.amount_cents > 0:
+            bucket["income_cents"] += transaction.amount_cents
+        elif category in _SET_ASIDE:
+            bucket["set_aside_cents"] -= transaction.amount_cents
+        elif is_spend_category(category):
+            bucket["expenditure_cents"] -= transaction.amount_cents
+    for bucket in months.values():
+        bucket["surplus_cents"] = bucket["income_cents"] - bucket["expenditure_cents"]
+        bucket["cashflow_cents"] = bucket["surplus_cents"] - bucket["set_aside_cents"]
     return dict(sorted(months.items()))
 
 
-def monthly_category_breakdown(transactions: list[Transaction]) -> dict[str, dict[str, float]]:
-    """Return {month: {category: amount}} for debits only."""
-    result: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
-    for t in transactions:
-        if t.is_debit:
-            month = t.date.strftime("%Y-%m")
-            result[month][t.category or "Uncategorised"] += abs(t.amount)
-    return {k: dict(v) for k, v in sorted(result.items())}
+def monthly_category_breakdown(transactions: list[Transaction]) -> dict[str, dict[str, int]]:
+    result: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    for transaction in transactions:
+        category = transaction.category or "Uncategorised"
+        if not is_spend_category(category):
+            continue
+        result[transaction.date.strftime("%Y-%m")][category] -= transaction.amount_cents
+    return {month: dict(sorted(categories.items(), key=lambda item: (-item[1], item[0]))) for month, categories in sorted(result.items())}
 
 
-def top_merchants(transactions: list[Transaction], n: int = 10) -> list[tuple[str, float, int]]:
-    """Return top n merchants by total spend: (description, total, count)."""
-    merchants: dict[str, list[float]] = defaultdict(list)
-    for t in transactions:
-        if t.is_debit:
-            merchants[t.description].append(abs(t.amount))
-    ranked = [(desc, sum(amts), len(amts)) for desc, amts in merchants.items()]
-    ranked.sort(key=lambda x: x[1], reverse=True)
+def top_merchants(transactions: list[Transaction], n: int = 10) -> list[tuple[str, int, int]]:
+    totals: dict[str, list[int]] = {}
+    for transaction in transactions:
+        if not is_spend_category(transaction.category):
+            continue
+        slot = totals.setdefault(transaction.description, [0, 0])
+        if transaction.amount_cents < 0:
+            slot[0] -= transaction.amount_cents
+            slot[1] += 1
+        elif transaction.amount_cents > 0:
+            slot[0] -= transaction.amount_cents
+    ranked = [(desc, total, count) for desc, (total, count) in totals.items() if total > 0]
+    ranked.sort(key=lambda item: (-item[1], item[0]))
     return ranked[:n]
 
 
 def largest_transactions(transactions: list[Transaction], n: int = 10) -> list[Transaction]:
-    debits = [t for t in transactions if t.is_debit]
-    return sorted(debits, key=lambda t: abs(t.amount), reverse=True)[:n]
+    debits = [
+        transaction for transaction in transactions
+        if transaction.amount_cents < 0 and is_spend_category(transaction.category)
+    ]
+    debits.sort(key=lambda transaction: (transaction.amount_cents, transaction.date, transaction.description))
+    return debits[:n]
 
 
-def date_range(transactions: list[Transaction]) -> tuple[Optional[datetime], Optional[datetime]]:
+def date_range(transactions: list[Transaction]) -> tuple[datetime | None, datetime | None]:
     if not transactions:
         return None, None
-    dates = [t.date for t in transactions]
+    dates = [transaction.date for transaction in transactions]
     return min(dates), max(dates)
-
-
-def savings_rate(transactions: list[Transaction]) -> Optional[float]:
-    inc = income_total(transactions)
-    if inc == 0:
-        return None
-    return (net_position(transactions) / inc) * 100
-
-
-def generate_insights(transactions: list[Transaction]) -> list[str]:
-    insights: list[str] = []
-    inc = income_total(transactions)
-    exp = expenditure_total(transactions)
-    net = net_position(transactions)
-    by_cat = spending_by_category(transactions)
-
-    if inc > 0:
-        rate = (net / inc) * 100
-        if rate >= 20:
-            insights.append(f"Great savings rate of {rate:.1f}% — you're saving more than 20% of income.")
-        elif rate >= 0:
-            insights.append(f"Savings rate: {rate:.1f}%. Aim for 20%+ for a healthy financial cushion.")
-        else:
-            insights.append(f"You spent {abs(rate):.1f}% more than you earned this period — watch out for overspend.")
-
-    if by_cat:
-        top_cat, top_amt = list(by_cat.items())[0]
-        if inc > 0:
-            pct = (top_amt / inc) * 100
-            insights.append(f"Largest spending category is '{top_cat}' at £{top_amt:,.2f} ({pct:.1f}% of income).")
-
-    months = monthly_summary(transactions)
-    if len(months) >= 2:
-        values = list(months.values())
-        trend = values[-1]["expenditure"] - values[-2]["expenditure"]
-        direction = "up" if trend > 0 else "down"
-        insights.append(f"Monthly spending is {direction} £{abs(trend):,.2f} vs last month.")
-
-    uncategorised = by_cat.get("Uncategorised", 0)
-    if uncategorised > 0:
-        insights.append(f"£{uncategorised:,.2f} is uncategorised — use 'budget add-rule' to improve accuracy.")
-
-    return insights
