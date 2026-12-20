@@ -37,12 +37,19 @@ THEME = {
 
 COMPANY = "Interactive Workforce Solutions"
 SHORT = "IWS"
+LEGAL_ENTITY = "Flexi Community Work Pty Ltd"
+LEGAL_NAME = f"{LEGAL_ENTITY} trading as {COMPANY}"
 LOGO = Path(__file__).parent / "iws_logo.png"
 ADDRESS = "2 Butterleaf Way, North Kellyville NSW 2155"
-ABN = "15 373 790 652"
-EMAIL = "michael.sibanda@interactivews.com"
+ABN = "79 700 452 400"
+ACN = "700 452 400"
+EMAIL = "admin@interactivews.com"
 PHONE = "+61 493 716 007"
-VERSION = "Version 1.0  |  October 2026"
+VERSION = "Version 1.1  |  December 2026"
+LEGAL_NOTICE = (
+    f"{COMPANY} is a trading name of {LEGAL_ENTITY} "
+    f"(ABN {ABN}, ACN {ACN})."
+)
 
 
 def rgb(hexstr):
@@ -258,7 +265,12 @@ class Pack:
         r = rp.add_run(COMPANY)
         r.bold, r.font.size = True, Pt(15)
         r.font.color.rgb = rgb(THEME["primary"])
-        for line in (ADDRESS, f"ABN {ABN}", f"{EMAIL}  ·  {PHONE}"):
+        for line in (
+            LEGAL_NAME,
+            ADDRESS,
+            f"ABN {ABN}  ·  ACN {ACN}",
+            f"{EMAIL}  ·  {PHONE}",
+        ):
             q = rc.add_paragraph()
             q.alignment = WD_ALIGN_PARAGRAPH.RIGHT
             q.paragraph_format.space_after = Pt(1)
@@ -351,7 +363,8 @@ class Pack:
 
         fp = sec.footer.paragraphs[0]
         fp.paragraph_format.tab_stops.add_tab_stop(Cm(16.9), WD_TAB_ALIGNMENT.RIGHT)
-        r = fp.add_run(f"{COMPANY}  ·  ABN {ABN}  ·  {EMAIL}  ·  {PHONE}")
+        fp.paragraph_format.space_after = Pt(0)
+        r = fp.add_run(f"{COMPANY}  ·  {LEGAL_ENTITY}")
         r.font.size = Pt(8)
         r.font.color.rgb = rgb(THEME["muted"])
         r = fp.add_run("\tPage ")
@@ -372,6 +385,13 @@ class Pack:
         bt.set(qn("w:space"), "6")
         bdr.append(bt)
         pPr.append(bdr)
+
+        fp2 = sec.footer.add_paragraph()
+        fp2.paragraph_format.space_before = Pt(0)
+        fp2.paragraph_format.space_after = Pt(0)
+        r = fp2.add_run(f"ABN {ABN}  ·  ACN {ACN}  ·  {EMAIL}  ·  {PHONE}")
+        r.font.size = Pt(8)
+        r.font.color.rgb = rgb(THEME["muted"])
 
     # --- content blocks ---
     def h1(self, text, new_page=False):
@@ -552,6 +572,7 @@ def worker_pack():
 
     # 2 About
     k.h1("About IWS")
+    k.p(LEGAL_NOTICE)
     k.h2("What we do")
     k.p("IWS supplies casual support workers and independent contractors to registered NDIS providers and "
         "other care organisations (our **customers**). You will usually work at a customer's site, such as a "
@@ -762,7 +783,7 @@ def worker_pack():
     k.p("We want to hear about anything that worries you: about a site, a customer, a colleague, or IWS itself.")
     k.steps([
         "Talk to the IWS coordinator or on-call person.",
-        "If not resolved, email the Director at michael.sibanda@interactivews.com.",
+        f"If not resolved, email the Director at {EMAIL}.",
         "You can also contact the **NDIS Quality and Safeguards Commission** on **1800 035 544** or at ndiscommission.gov.au.",
     ])
     k.p("You will not be treated unfairly for raising a concern in good faith. "
@@ -776,9 +797,9 @@ def worker_pack():
     k.table(["Who", "When to contact", "Details"], [
         ["Emergency", "Life-threatening situation, fire, crime in progress", "**000**"],
         ["IWS on-call", "During any shift: incidents, sick calls, running late, any worry", "[On-call phone, hours]"],
-        ["IWS office", "Rosters, documents, general questions", "+61 493 716 007\nmichael.sibanda@interactivews.com"],
-        ["Pay and invoices", "Pay queries, invoices, super", "michael.sibanda@interactivews.com"],
-        ["Director", "Complaints or anything not resolved", "Michael Sibanda\nmichael.sibanda@interactivews.com"],
+        ["IWS office", "Rosters, documents, general questions", f"{PHONE}\n{EMAIL}"],
+        ["Pay and invoices", "Pay queries, invoices, super", EMAIL],
+        ["Director", "Complaints or anything not resolved", f"Michael Sibanda\n{EMAIL}"],
         ["NDIS Commission", "Complaints and concerns about NDIS supports", "1800 035 544  |  ndiscommission.gov.au"],
         ["Fair Work Ombudsman", "Pay and workplace rights", "13 13 94  |  fairwork.gov.au"],
         ["SafeWork NSW", "Workplace safety advice", "13 10 50  |  safework.nsw.gov.au"],
@@ -835,6 +856,7 @@ def customer_pack():
     ])
 
     k.h1("About IWS")
+    k.p(LEGAL_NOTICE)
     k.p("IWS supplies casual support workers and independent contractors to registered NDIS providers and "
         "care organisations. Our workers work at your sites, under your support plans and site procedures, "
         "with IWS managing their screening, training records, rostering, pay and conduct.")
@@ -868,7 +890,7 @@ def customer_pack():
 
     k.h1("Booking shifts")
     k.h2("How to request a worker")
-    k.p("Book by phone on **+61 493 716 007** or email **michael.sibanda@interactivews.com**. For each shift, please give us:")
+    k.p(f"Book by phone on **{PHONE}** or email **{EMAIL}**. For each shift, please give us:")
     k.checklist([
         "Site name and address, and parking or entry instructions",
         "Date, start and finish times, and shift type (e.g. active night or sleepover)",
@@ -961,21 +983,21 @@ def customer_pack():
     k.p("We want to know what's working and what isn't. Feedback helps us place the right workers with you.")
     k.steps([
         "Call or email your IWS coordinator. Most issues are fixed on the same day.",
-        "If not resolved, contact the Director at michael.sibanda@interactivews.com. We will acknowledge within [2 business days] and aim to resolve within [X business days].",
+        f"If not resolved, contact the Director at {EMAIL}. We will acknowledge within [2 business days] and aim to resolve within [X business days].",
         "Participants and families can also contact the **NDIS Quality and Safeguards Commission** on **1800 035 544**.",
     ])
 
     k.h1("Key contacts")
     k.table(["Who", "When to contact", "Details"], [
         ["IWS on-call", "Urgent cover, incidents, worker running late or unwell", "[On-call phone, hours]"],
-        ["Bookings and rosters", "New bookings, changes, regular worker requests", "+61 493 716 007\nmichael.sibanda@interactivews.com"],
-        ["Accounts", "Invoices, rates, payment queries", "michael.sibanda@interactivews.com"],
-        ["Director", "Service agreement, escalations and complaints", "Michael Sibanda\nmichael.sibanda@interactivews.com"],
+        ["Bookings and rosters", "New bookings, changes, regular worker requests", f"{PHONE}\n{EMAIL}"],
+        ["Accounts", "Invoices, rates, payment queries", EMAIL],
+        ["Director", "Service agreement, escalations and complaints", f"Michael Sibanda\n{EMAIL}"],
         ["NDIS Commission", "Complaints and concerns about NDIS supports", "1800 035 544  |  ndiscommission.gov.au"],
     ], [3.2, 6.0, 7.8])
 
     k.h1("Getting started checklist", new_page=True)
-    k.p("To set up your account, please complete and return the following to **michael.sibanda@interactivews.com**:")
+    k.p(f"To set up your account, please complete and return the following to **{EMAIL}**:")
     k.checklist([
         "Signed service agreement and rate schedule",
         "Accounts contact and invoicing email address",
